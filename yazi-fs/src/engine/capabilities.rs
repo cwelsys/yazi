@@ -16,9 +16,10 @@ pub struct Capabilities {
 	pub create_file:      bool,
 	pub create_file_new:  bool,
 	pub file:             bool,
-	pub hard_link:        bool,
+	pub hardlink:         bool,
 	pub lstat:            bool,
 	pub open:             bool,
+	pub prepare:          bool,
 	pub read_dir:         bool,
 	pub read_link:        bool,
 	pub remove_dir:       bool,
@@ -28,9 +29,10 @@ pub struct Capabilities {
 	pub rename:           bool,
 	pub reroute:          u8,
 	pub revalidate:       bool,
+	pub same_entry:       bool,
+	pub same_file:        bool,
 	pub set_attrs:        bool,
 	pub stat:             bool,
-	pub symlink:          bool,
 	pub symlink_dir:      bool,
 	pub symlink_file:     bool,
 	pub trash:            bool,
@@ -49,9 +51,10 @@ impl Capabilities {
 			create_file:      true,
 			create_file_new:  true,
 			file:             true,
-			hard_link:        true,
+			hardlink:         true,
 			lstat:            true,
 			open:             true,
+			prepare:          false,
 			read_dir:         true,
 			read_link:        true,
 			remove_dir:       true,
@@ -61,9 +64,10 @@ impl Capabilities {
 			rename:           true,
 			reroute:          0b11,
 			revalidate:       true,
+			same_entry:       true,
+			same_file:        true,
 			set_attrs:        true,
 			stat:             true,
-			symlink:          true,
 			symlink_dir:      true,
 			symlink_file:     true,
 			trash:            true,
@@ -90,9 +94,10 @@ impl Capabilities {
 			b"create_file" => self.create_file = get(0..=1)? != 0,
 			b"create_file_new" => self.create_file_new = get(0..=1)? != 0,
 			b"file" => self.file = get(0..=1)? != 0,
-			b"hard_link" => self.hard_link = get(0..=1)? != 0,
+			b"hardlink" => self.hardlink = get(0..=1)? != 0,
 			b"lstat" => self.lstat = get(0..=1)? != 0,
 			b"open" => self.open = get(0..=1)? != 0,
+			b"prepare" => self.prepare = get(0..=1)? != 0,
 			b"read_dir" => self.read_dir = get(0..=1)? != 0,
 			b"read_link" => self.read_link = get(0..=1)? != 0,
 			b"remove_dir" => self.remove_dir = get(0..=1)? != 0,
@@ -102,9 +107,10 @@ impl Capabilities {
 			b"rename" => self.rename = get(0..=1)? != 0,
 			b"reroute" => self.reroute = get(0..=3)?,
 			b"revalidate" => self.revalidate = get(0..=1)? != 0,
+			b"same_entry" => self.same_entry = get(0..=1)? != 0,
+			b"same_file" => self.same_file = get(0..=1)? != 0,
 			b"set_attrs" => self.set_attrs = get(0..=1)? != 0,
 			b"stat" => self.stat = get(0..=1)? != 0,
-			b"symlink" => self.symlink = get(0..=1)? != 0,
 			b"symlink_dir" => self.symlink_dir = get(0..=1)? != 0,
 			b"symlink_file" => self.symlink_file = get(0..=1)? != 0,
 			b"trash" => self.trash = get(0..=1)? != 0,
@@ -128,8 +134,9 @@ impl Capabilities {
 			}
 			AuthKind::Mount | AuthKind::Hub | AuthKind::Scope => {
 				caps.copy_from = false;
-				caps.hard_link = false;
-				caps.symlink = false;
+				caps.hardlink = false;
+				caps.same_entry = false;
+				caps.same_file = false;
 				caps.symlink_dir = false;
 				caps.symlink_file = false;
 				caps.trash = false;
@@ -138,6 +145,9 @@ impl Capabilities {
 			AuthKind::View => Self::default(),
 		}
 	}
+
+	#[inline]
+	pub fn has_symlink(self) -> bool { self.symlink_dir || self.symlink_file }
 }
 
 impl FromLua for Capabilities {

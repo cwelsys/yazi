@@ -85,8 +85,8 @@ impl Scheduler {
 		self.file.submit(r#in, LOW);
 	}
 
-	pub fn file_hardlink(&self, from: UrlBuf, to: UrlBuf, force: bool, follow: bool) {
-		let mut r#in = FileInHardlink { id: Id::ZERO, from, to, force, stat: None, follow };
+	pub fn file_hardlink(&self, from: UrlBuf, to: UrlBuf, follow: bool, force: bool) {
+		let mut r#in = FileInHardlink { id: Id::ZERO, from, to, follow, force, top: true, stat: None };
 		self.add(&mut r#in, |_| ());
 
 		if !r#in.from.auth().same_service(r#in.to.auth()) {
@@ -134,7 +134,7 @@ impl Scheduler {
 	}
 
 	pub fn file_upload(&self, target: UrlBuf) {
-		let mut r#in = FileInUpload { id: Id::ZERO, target, stat: None, cache: None };
+		let mut r#in = FileInUpload { id: Id::ZERO, target, stat: None, cache: None, top: true };
 		let hook = HookInUpload::new(&r#in.target);
 		self.add_hooked(&mut r#in, hook, |_| ());
 

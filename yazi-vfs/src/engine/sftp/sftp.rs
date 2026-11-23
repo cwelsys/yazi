@@ -1,14 +1,15 @@
-use std::{io, sync::Arc};
+use std::{io::{self, ErrorKind}, sync::Arc};
 
 use deadpool::managed::PoolError;
-use typed_path::UnixPath;
+use typed_path::{UnixPath, UnixPathBuf};
 use yazi_config::{VFS, vfs::ServiceSftp};
 use yazi_fs::{engine::{Capabilities, DirReader, Engine, FileBuilder, FileHolder, Transit}, file::File, remover::Removal};
-use yazi_sftp::fs::Attrs;
+use yazi_sftp::{Operator, fs::Attrs};
 use yazi_shared::{auth::AuthKind, path::{DynPath, PathBufDyn}, strand::AsStrand, url::{AsUrl, Url, UrlBuf, UrlCow, UrlLike}};
+use yazi_shim::path::UnixPathExt;
 
 use super::Stat;
-use crate::engine::{ProgressiveCopier, sftp::Conn};
+use crate::engine::{Copier, sftp::Conn};
 
 pub struct Sftp<'a> {
 	url:             Url<'a>,
@@ -86,7 +87,7 @@ impl<'a> Engine for Sftp<'a> {
 			return Ok(Transit::unsupported());
 		}
 
-		Ok(ProgressiveCopier::spawn(self.to_url(), to.into(), attrs))
+		Ok(Copier::spawn(self.to_url(), to.into(), attrs))
 	}
 
 	async fn copy_from(&self, from: Url<'_>, attrs: yazi_fs::engine::Attrs) -> io::Result<Transit> {
@@ -95,21 +96,14 @@ impl<'a> Engine for Sftp<'a> {
 			return Ok(Transit::unsupported());
 		}
 
-		Ok(ProgressiveCopier::spawn(from.into(), self.to_url(), attrs))
+		Ok(Copier::spawn(from.into(), self.to_url(), attrs))
 	}
 
 	async fn create_dir(&self) -> io::Result<()> {
 		let op = self.op().await?;
 		let result = op.mkdir(self.path, Attrs::default()).await;
 
-		if let Err(yazi_sftp::Error::Status(status)) = &result
-			&& status.is_failure()
-			&& op.lstat(self.path).await.is_ok()
-		{
-			return Err(io::ErrorKind::AlreadyExists.into());
-		}
-
-		Ok(result?)
+		Ok(op.map_exists(self.path, result).await?)
 	}
 
 	async fn create_file(&self) -> io::Result<Self::File> {
@@ -120,13 +114,13 @@ impl<'a> Engine for Sftp<'a> {
 		self.demand().write(true).create_new(true).open(self.as_url()).await
 	}
 
-	async fn hard_link<P>(&self, to: P) -> io::Result<()>
+	async fn hardlink<P>(&self, to: P, follow: bool, force: bool) -> io::Result<()>
 	where
 		P: DynPath,
 	{
 		let to = to.dyn_path().as_unix()?;
 
-		Ok(self.op().await?.hardlink(self.path, to).await?)
+		self.hardlink_imp(to, follow, force).await
 	}
 
 	async fn lstat(&self) -> io::Result<yazi_fs::stat::Stat> {
@@ -174,26 +168,29 @@ impl<'a> Engine for Sftp<'a> {
 
 	async fn remove_file(&self) -> io::Result<()> { Ok(self.op().await?.remove(self.path).await?) }
 
-	async fn rename<P>(&self, to: P) -> io::Result<()>
+	async fn rename<U>(&self, to: U) -> io::Result<UrlBuf>
 	where
-		P: DynPath,
+		U: AsUrl,
 	{
-		let to = to.dyn_path().as_unix()?;
-		let op = self.op().await?;
+		let to = to.as_url();
+		let loc = to.loc().as_unix()?;
 
-		match op.rename_posix(self.path, &to).await {
+		let op = self.op().await?;
+		match op.rename_posix(self.path, loc).await {
 			Ok(()) => {}
-			Err(yazi_sftp::Error::Unsupported) => {
-				match op.remove(&to).await.map_err(io::Error::from) {
-					Ok(()) => {}
-					Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-					Err(e) => Err(e)?,
-				}
-				op.rename(self.path, &to).await?;
-			}
+			Err(yazi_sftp::Error::Unsupported) => Self::rename_fallback(&op, self.path, loc).await?,
 			Err(e) => Err(e)?,
 		}
-		Ok(())
+
+		Ok(to.to_owned())
+	}
+
+	async fn same_entry(&self, other: Url<'_>) -> io::Result<bool> {
+		crate::Identity::same_entry(self, other).await
+	}
+
+	async fn same_file(&self, other: Url<'_>) -> io::Result<bool> {
+		crate::Identity::same_file(self, other).await
 	}
 
 	async fn set_attrs(&self, attrs: yazi_fs::engine::Attrs) -> io::Result<()> {
@@ -209,14 +206,20 @@ impl<'a> Engine for Sftp<'a> {
 		Ok(Stat::try_from((self.path.file_name().unwrap_or_default(), &attrs))?.0)
 	}
 
-	async fn symlink<S, F>(&self, original: S, _is_dir: F) -> io::Result<()>
+	async fn symlink_dir<S>(&self, original: S, force: bool) -> io::Result<()>
 	where
 		S: AsStrand,
-		F: AsyncFnOnce() -> io::Result<bool>,
 	{
-		let original = original.as_strand().encoded_bytes();
+		self.symlink_file(original, force).await
+	}
 
-		Ok(self.op().await?.symlink(original, self.path).await?)
+	async fn symlink_file<S>(&self, original: S, force: bool) -> io::Result<()>
+	where
+		S: AsStrand,
+	{
+		let original = UnixPath::new(original.as_strand().encoded_bytes());
+
+		self.symlink(original, force).await
 	}
 
 	async fn trash(&self) -> io::Result<()> {
@@ -231,5 +234,12 @@ impl<'a> Sftp<'a> {
 			PoolError::Backend(e) => e,
 			e => io::Error::other(e.to_string()),
 		})
+	}
+
+	pub(super) async fn resolve_entry(op: &Operator, path: &UnixPath) -> io::Result<UnixPathBuf> {
+		let (parent, name) = path.pair().ok_or(ErrorKind::InvalidInput)?;
+		let parent = op.realpath(parent.non_empty().unwrap_or(UnixPath::new("."))).await?;
+
+		Ok(parent.join(name))
 	}
 }

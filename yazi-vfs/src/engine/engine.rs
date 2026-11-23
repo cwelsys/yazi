@@ -3,7 +3,7 @@ use std::io;
 use yazi_fs::{engine::{Attrs, Capabilities, Engine, Transit}, file::File, remover::Removal, stat::Stat};
 use yazi_shared::{path::PathBufDyn, strand::AsStrand, url::{AsUrl, UrlBuf, UrlCow, UrlLike}};
 
-use super::{Engines, ProgressiveCopier, ReadDir, RwFile};
+use super::{Copier, Engines, ReadDir, RwFile};
 
 pub async fn absolute<'a, U>(url: &'a U) -> io::Result<UrlCow<'a>>
 where
@@ -71,7 +71,7 @@ where
 		return Ok(rx);
 	}
 
-	Ok(ProgressiveCopier::spawn(from.into(), to.into(), attrs))
+	Ok(Copier::spawn(from.into(), to.into(), attrs))
 }
 
 pub async fn create_dir<U>(url: U) -> io::Result<()>
@@ -109,28 +109,33 @@ where
 	Engines::new(url.as_url()).await?.file().await
 }
 
-pub async fn hard_link<U, V>(original: U, link: V) -> io::Result<()>
+pub async fn hardlink<U, V>(original: U, link: V, follow: bool, force: bool) -> io::Result<()>
 where
 	U: AsUrl,
 	V: AsUrl,
 {
 	let (original, link) = (original.as_url(), link.as_url());
 	if original.auth().same_service(link.auth()) {
-		Engines::new(original).await?.hard_link(link.loc()).await
+		Engines::new(original).await?.hardlink(link.loc(), follow, force).await
 	} else {
 		Err(io::ErrorKind::CrossesDevices.into())
 	}
 }
 
-async fn identical<U, V>(a: U, b: V) -> io::Result<bool>
+pub async fn same_entry<U, V>(a: U, b: V) -> io::Result<bool>
 where
 	U: AsUrl,
 	V: AsUrl,
 {
-	match (a.as_url().as_local(), b.as_url().as_local()) {
-		(Some(a), Some(b)) => yazi_fs::engine::local::identical(a, b).await,
-		_ => Err(io::Error::new(io::ErrorKind::Unsupported, "Unsupported filesystem")),
-	}
+	Engines::new(a.as_url()).await?.same_entry(b.as_url()).await
+}
+
+pub async fn same_file<U, V>(a: U, b: V) -> io::Result<bool>
+where
+	U: AsUrl,
+	V: AsUrl,
+{
+	Engines::new(a.as_url()).await?.same_file(b.as_url()).await
 }
 
 pub async fn lstat<U>(url: U) -> io::Result<Stat>
@@ -140,19 +145,19 @@ where
 	Engines::new(url.as_url()).await?.lstat().await
 }
 
-pub async fn must_identical<U, V>(a: U, b: V) -> bool
-where
-	U: AsUrl,
-	V: AsUrl,
-{
-	identical(a, b).await.unwrap_or_default()
-}
-
 pub(crate) async fn open<U>(url: U) -> io::Result<RwFile>
 where
 	U: AsUrl,
 {
 	Engines::new(url.as_url()).await?.open().await
+}
+
+pub async fn prepare<U, V>(from: U, to: V, stat: Stat, force: bool) -> io::Result<Option<UrlBuf>>
+where
+	U: AsUrl,
+	V: AsUrl,
+{
+	Engines::new(to.as_url()).await?.prepare(from.as_url(), stat, force).await
 }
 
 pub async fn read_dir<U>(url: U) -> io::Result<ReadDir>
@@ -201,14 +206,14 @@ where
 	Engines::new(url.as_url()).await?.remove_file().await
 }
 
-pub async fn rename<U, V>(from: U, to: V) -> io::Result<()>
+pub async fn rename<U, V>(from: U, to: V) -> io::Result<UrlBuf>
 where
 	U: AsUrl,
 	V: AsUrl,
 {
 	let (from, to) = (from.as_url(), to.as_url());
 	if from.auth().same_service(to.auth()) {
-		Engines::new(from).await?.rename(to.loc()).await
+		Engines::new(from).await?.rename(to).await
 	} else {
 		Err(io::ErrorKind::CrossesDevices.into())
 	}
@@ -228,13 +233,20 @@ where
 	Engines::new(url.as_url()).await?.stat().await
 }
 
-pub async fn symlink<U, S, F>(link: U, original: S, is_dir: F) -> io::Result<()>
+pub async fn symlink_dir<U, S>(link: U, original: S, force: bool) -> io::Result<()>
 where
 	U: AsUrl,
 	S: AsStrand,
-	F: AsyncFnOnce() -> io::Result<bool>,
 {
-	Engines::new(link.as_url()).await?.symlink(original, is_dir).await
+	Engines::new(link.as_url()).await?.symlink_dir(original, force).await
+}
+
+pub async fn symlink_file<U, S>(link: U, original: S, force: bool) -> io::Result<()>
+where
+	U: AsUrl,
+	S: AsStrand,
+{
+	Engines::new(link.as_url()).await?.symlink_file(original, force).await
 }
 
 pub async fn trash<U>(url: U) -> io::Result<()>

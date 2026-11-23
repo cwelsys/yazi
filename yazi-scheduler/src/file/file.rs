@@ -1,9 +1,9 @@
 use anyhow::{Context, Result, anyhow};
-use tokio::{io::{self, ErrorKind::NotFound}, sync::mpsc};
-use yazi_fs::{Cwd, FsHash128, FsUrl, engine::{Attrs, Engine, FileHolder, local::Local}, ok_or_not_found, path::path_relative_to, stat::Stat};
+use tokio::{io::{self, ErrorKind::{self, NotFound}}, sync::mpsc};
+use yazi_fs::{Cwd, FsHash128, FsUrl, engine::{Attrs, Engine, FileHolder, local::Local}, path::path_relative_to, stat::Stat};
 use yazi_macro::{ok_or_not_found, warn};
-use yazi_shared::{path::{PathCow, PathLike}, url::{AsUrl, UrlCow, UrlLike}};
-use yazi_vfs::{Stamp, VfsStat, engine::{self, DirEntry, RwFile}, unique_dir, unique_file};
+use yazi_shared::url::{AsUrl, UrlBuf, UrlLike};
+use yazi_vfs::{Stamp, VfsStat, engine::{self, DirEntry, RwFile}, unique_dir, unique_file, unique_file_with};
 
 use super::{FileInCopy, FileInDelete, FileInHardlink, FileInLink, FileInTrash};
 use crate::{LOW, NORMAL, TaskOp, TaskOps, TasksProxy, ctx, ctx_or_not_found, file::{FileIn, FileInDownload, FileInMove, FileInUpload, FileOutCopy, FileOutCopyDo, FileOutDelete, FileOutDownload, FileOutDownloadDo, FileOutHardlink, FileOutHardlinkDo, FileOutLink, FileOutMove, FileOutMoveDo, FileOutTrash, FileOutUpload, FileOutUploadDo, Transaction, Traverse}, hook::{HookInOutCopy, HookInOutHardlink, HookInOutLink, HookInOutMove}};
@@ -24,7 +24,12 @@ impl File {
 	pub(crate) async fn copy(&self, mut task: FileInCopy) -> Result<(), FileOutCopy> {
 		let id = task.id;
 
-		if !task.force {
+		if engine::capabilities(&task.to).await?.prepare
+			&& let stat = task.init().await?
+			&& let Some(u) = engine::prepare(&task.from, &task.to, stat, task.force).await?
+		{
+			task.to = u;
+		} else if !task.force {
 			task.to = if task.init().await?.is_dir() {
 				unique_dir(task.to).await
 			} else {
@@ -33,13 +38,17 @@ impl File {
 			.context("Cannot determine unique destination name")?;
 		}
 
+		if task.force && ctx_or_not_found!(task, engine::same_entry(&task.from, &task.to).await) {
+			return Ok(self.ops.out(id, FileOutCopy::Succ));
+		}
+
 		self.ops.out(id, HookInOutCopy::new(&task.from, &task.to));
 		TasksProxy::update_succeed(id, [&task.to], true);
 
 		super::traverse::<FileOutCopy, _, _, _, _, _>(
 			task,
-			async |dir| match engine::create_dir(dir).await {
-				Err(e) if e.kind() != io::ErrorKind::AlreadyExists => Err(e)?,
+			async |_, dir| match engine::create_dir(dir).await {
+				Err(e) if e.kind() != ErrorKind::AlreadyExists => Err(e)?,
 				_ => Ok(()),
 			},
 			async |task, stat| {
@@ -60,8 +69,8 @@ impl File {
 		Ok(self.ops.out(id, FileOutCopy::Succ))
 	}
 
-	pub(crate) async fn copy_do(&self, task: FileInCopy) -> Result<(), FileOutCopyDo> {
-		ctx_or_not_found!(task, Transaction::unlink(&task.to).await);
+	pub(crate) async fn copy_do(&self, mut task: FileInCopy) -> Result<(), FileOutCopyDo> {
+		ctx_or_not_found!(task, Transaction::prepare(&task.from, &mut task.to).await);
 		let mut rx = ctx!(task, engine::copy(&task.from, &task.to, task.stat.unwrap()).await)?;
 
 		while let Some(result) = rx.recv().await {
@@ -80,7 +89,12 @@ impl File {
 	pub(crate) async fn r#move(&self, mut task: FileInMove) -> Result<(), FileOutMove> {
 		let id = task.id;
 
-		if !task.force {
+		if engine::capabilities(&task.to).await?.prepare
+			&& let stat = task.init().await?
+			&& let Some(u) = engine::prepare(&task.from, &task.to, stat, task.force).await?
+		{
+			task.to = u;
+		} else if !task.force {
 			task.to = if task.init().await?.is_dir() {
 				unique_dir(task.to).await
 			} else {
@@ -89,21 +103,18 @@ impl File {
 			.context("Cannot determine unique destination name")?;
 		}
 
-		self.ops.out(id, HookInOutMove::new(&task.from, &task.to));
-		TasksProxy::update_succeed(id, [&task.to], true);
-
-		if !task.follow && ok_or_not_found(engine::rename(&task.from, &task.to).await).is_ok() {
+		if self.move_fast(&task).await? {
 			return Ok(self.ops.out(id, FileOutMove::Succ));
 		}
 
 		let (mut links, mut files) = (vec![], vec![]);
-		let reorder = task.follow && ctx!(task, engine::capabilities(&task.from).await)?.symlink;
+		let reorder = task.follow && ctx!(task, engine::capabilities(&task.from).await)?.has_symlink();
 
 		super::traverse::<FileOutMove, _, _, _, _, _>(
 			task,
-			async |dir| match engine::create_dir(dir).await {
-				Err(e) if e.kind() != io::ErrorKind::AlreadyExists => Err(e)?,
-				_ => Ok(()),
+			async |_, dir| match engine::create_dir(dir).await {
+				Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(()),
+				result => result.map_err(Into::into),
 			},
 			|task, stat| {
 				let nofollow = stat.is_orphan() || (stat.is_indirect() && !task.follow);
@@ -111,13 +122,13 @@ impl File {
 
 				if nofollow {
 					self.requeue(task.into_link(), NORMAL);
+				} else if !reorder {
+					self.requeue(task, LOW);
+				} else if stat.is_link() {
+					links.push(task);
 				} else {
-					match (stat.is_link(), reorder) {
-						(_, false) => self.requeue(task, LOW),
-						(true, true) => links.push(task),
-						(false, true) => files.push(task),
-					}
-				};
+					files.push(task);
+				}
 
 				async { Ok(()) }
 			},
@@ -143,8 +154,35 @@ impl File {
 		Ok(self.ops.out(id, FileOutMove::Succ))
 	}
 
-	pub(crate) async fn move_do(&self, task: FileInMove) -> Result<(), FileOutMoveDo> {
-		ctx_or_not_found!(task, Transaction::unlink(&task.to).await);
+	async fn move_fast(&self, task: &FileInMove) -> Result<bool> {
+		let renamed = if task.follow {
+			None
+		} else {
+			match engine::rename(&task.from, &task.to).await {
+				Err(e) if e.kind() == ErrorKind::CrossesDevices => None,
+				result => Some(ctx!(task, result)?),
+			}
+		};
+
+		if task.force
+			&& renamed.is_none()
+			&& ctx_or_not_found!(task, engine::same_entry(&task.from, &task.to).await)
+		{
+			return Ok(true); // Mark as succeeded if the source and destination are the same entry
+		}
+
+		let (to, hook) = match &renamed {
+			Some(to) => (to, HookInOutMove::new(&task.from, to)),
+			None => (&task.to, HookInOutMove::with_cleanup(&task.from, &task.to)),
+		};
+
+		self.ops.out(task.id, hook);
+		TasksProxy::update_succeed(task.id, [to], true);
+		Ok(renamed.is_some())
+	}
+
+	pub(crate) async fn move_do(&self, mut task: FileInMove) -> Result<(), FileOutMoveDo> {
+		ctx_or_not_found!(task, Transaction::prepare(&task.from, &mut task.to).await);
 		let mut rx = ctx!(task, engine::copy(&task.from, &task.to, task.stat.unwrap()).await)?;
 
 		while let Some(result) = rx.recv().await {
@@ -162,59 +200,66 @@ impl File {
 		Ok(self.ops.out(task.id, FileOutMoveDo::Succ))
 	}
 
-	pub(crate) async fn link(&self, mut task: FileInLink) -> Result<(), FileOutLink> {
-		if !task.force {
-			task.to =
-				unique_file(task.to).await.context("Cannot determine unique destination name")?.into_url();
+	pub(crate) async fn link(&self, task: FileInLink) -> Result<(), FileOutLink> {
+		if task.force && ctx_or_not_found!(task, engine::same_entry(&task.from, &task.to).await) {
+			return Ok(self.ops.out(task.id, FileOutLink::Succ));
 		}
 
-		self.ops.out(task.id, HookInOutLink::new(&task.to));
-		self.requeue(task, NORMAL);
-		Ok(())
-	}
-
-	pub(crate) async fn link_do(&self, task: FileInLink) -> Result<(), FileOutLink> {
-		let mut stat = task.stat;
-		if stat.is_none() && (task.follow || task.delete) {
-			stat = Some(ctx!(task, Self::dstat(&task.from, task.follow, None).await)?);
-		}
-
-		let mut src: PathCow = task.from.loc().into();
-		if task.follow && stat.unwrap().is_link() {
-			match engine::read_link(&task.from).await {
-				Ok(p) if p.is_absolute() => src = p.into(),
-				Ok(p) => src = ctx!(task, task.from.loc().parent().unwrap().try_join(p))?.into(),
-				Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-				Err(e) => ctx!(task, Err(e))?,
-			}
-		}
+		let file = ctx!(task, engine::file(&task.from).await)?;
+		let mut target = ctx!(task, task.target(&file))?;
 
 		if task.relative {
 			let canon = ctx!(task, engine::canonicalize(task.to.parent().unwrap()).await)?;
-			src = ctx!(task, path_relative_to(canon.loc(), src))?;
+			target = ctx!(task, path_relative_to(canon.loc(), target))?;
 		}
 
-		ctx_or_not_found!(task, engine::remove_file(&task.to).await);
+		let target = target.into_owned();
+		let create = async move |u: &UrlBuf| {
+			if file.is_dir() {
+				engine::symlink_dir(u, &target, task.force).await
+			} else {
+				engine::symlink_file(u, &target, task.force).await
+			}
+		};
+
+		let (to, ()) = if task.force {
+			ctx!(task, create(&task.to).await)?;
+			(task.to, ())
+		} else {
+			ctx!(
+				task,
+				unique_file_with(task.to.clone(), create).await,
+				"Cannot determine unique destination name"
+			)?
+		};
+
+		self.ops.out(task.id, HookInOutLink::new(to));
+		Ok(self.ops.out(task.id, FileOutLink::Succ))
+	}
+
+	pub(crate) async fn link_do(&self, task: FileInLink) -> Result<(), FileOutLink> {
+		if ctx_or_not_found!(task, engine::same_entry(&task.from, &task.to).await) {
+			return Err(anyhow!("Cannot replace the source link with itself").into());
+		}
+
+		let file = ctx!(task, engine::file(&task.from).await)?;
+		let target = ctx!(task, task.target(&file))?;
+
 		ctx!(
 			task,
-			engine::symlink(&task.to, src, async || {
-				Ok(match stat {
-					Some(stat) => stat.is_dir(),
-					None => {
-						stat = Some(Self::dstat(&task.from, task.follow, None).await?);
-						stat.unwrap().is_dir()
-					}
-				})
-			})
-			.await
+			if file.is_dir() {
+				engine::symlink_dir(&task.to, target, true).await
+			} else {
+				engine::symlink_file(&task.to, target, true).await
+			}
 		)?;
 
 		if task.delete {
-			let stat = stat.unwrap();
+			let stat = task.stat.unwrap_or(file.lstat());
 			if stat.is_dir() && stat.is_indirect() {
-				engine::remove_dir(&task.from).await.ok();
+				ctx_or_not_found!(task, engine::remove_dir(&task.from).await);
 			} else {
-				engine::remove_file(&task.from).await.ok();
+				ctx_or_not_found!(task, engine::remove_file(&task.from).await);
 			}
 		}
 
@@ -223,18 +268,30 @@ impl File {
 
 	pub(crate) async fn hardlink(&self, mut task: FileInHardlink) -> Result<(), FileOutHardlink> {
 		let id = task.id;
+		let stat = ctx!(task, task.init().await)?;
+		let traverse = task.traversable(stat);
 
-		if !task.force {
-			task.to =
-				unique_file(task.to).await.context("Cannot determine unique destination name")?.into_url();
+		if traverse && !task.force {
+			task.to = ctx!(task, unique_dir(task.to.clone()).await)?;
+		} else if traverse && ctx_or_not_found!(task, engine::same_file(&task.from, &task.to).await) {
+			return Err(anyhow!("Cannot hardlink a directory onto itself").into());
 		}
 
-		self.ops.out(task.id, HookInOutHardlink::new(&task.to));
+		if traverse || task.force {
+			self.ops.out(id, HookInOutHardlink::new(&task.to));
+		}
+
 		super::traverse::<FileOutHardlink, _, _, _, _, _>(
 			task,
-			async |dir| match engine::create_dir(dir).await {
-				Err(e) if e.kind() != io::ErrorKind::AlreadyExists => Err(e)?,
-				_ => Ok(()),
+			async |task, dir| {
+				if !task.force && dir == task.to {
+					return Ok(()); // Non-forced directory is already created with `unique_dir()` above.
+				}
+
+				match engine::create_dir(dir).await {
+					Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(()),
+					result => result.map_err(Into::into),
+				}
 			},
 			async |task, _stat| {
 				self.ops.out(id, FileOutHardlink::New);
@@ -250,16 +307,19 @@ impl File {
 	}
 
 	pub(crate) async fn hardlink_do(&self, task: FileInHardlink) -> Result<(), FileOutHardlinkDo> {
-		let src = if !task.follow {
-			UrlCow::from(&task.from)
-		} else if let Ok(p) = engine::canonicalize(&task.from).await {
-			UrlCow::from(p)
-		} else {
-			UrlCow::from(&task.from)
-		};
+		let from = task.from.clone();
+		let create = async move |u: &UrlBuf| engine::hardlink(&from, u, task.follow, task.force).await;
 
-		ctx_or_not_found!(task, engine::remove_file(&task.to).await);
-		ctx_or_not_found!(task, engine::hard_link(&src, &task.to).await);
+		if task.top && !task.force {
+			let (to, ()) = ctx!(
+				task,
+				unique_file_with(task.to.clone(), create).await,
+				"Cannot determine unique destination name"
+			)?;
+			self.ops.out(task.id, HookInOutHardlink::new(to));
+		} else {
+			ctx!(task, create(&task.to).await)?;
+		}
 
 		Ok(self.ops.out(task.id, FileOutHardlinkDo::Succ))
 	}
@@ -301,7 +361,7 @@ impl File {
 
 		super::traverse::<FileOutDownload, _, _, _, _, _>(
 			task,
-			async |dir| {
+			async |_, dir| {
 				let dir = dir.to_owned();
 				tokio::task::spawn_blocking(move || _ = Cwd::ensure(dir.as_url())).await.ok();
 				Ok(())
@@ -355,7 +415,7 @@ impl File {
 
 		super::traverse::<FileOutUpload, _, _, _, _, _>(
 			task,
-			async |_dir| Ok(()),
+			async |_, _| Ok(()),
 			async |task, stat| {
 				let cache = ctx!(task, task.cache.as_ref(), "Cannot determine cache path")?;
 
@@ -378,7 +438,7 @@ impl File {
 		Ok(self.ops.out(id, FileOutUpload::Succ))
 	}
 
-	pub(crate) async fn upload_do(&self, task: FileInUpload) -> Result<(), FileOutUploadDo> {
+	pub(crate) async fn upload_do(&self, mut task: FileInUpload) -> Result<(), FileOutUploadDo> {
 		let stat = task.stat.unwrap();
 		let cache = ctx!(task, task.cache.as_ref(), "Cannot determine cache path")?;
 
@@ -402,13 +462,14 @@ impl File {
 			Err(anyhow!("Failed to work on: {task:?}: remote file has changed during upload"))?;
 		}
 
-		ctx!(task, engine::rename(&tmp, &task.target).await, "Cannot persist uploaded file")?;
+		task.target =
+			ctx!(task, engine::rename(&tmp, &task.target).await, "Cannot persist uploaded file")?;
 
 		let stat =
 			ctx!(task, Self::dstat(&task.target, true, None).await, "Cannot stat uploaded file")?;
 		ctx!(task, Stamp::write(stat, task.target.as_url()).await)?;
 
-		Ok(self.ops.out(task.id, FileOutUploadDo::Succ))
+		Ok(self.ops.out(task.id, FileOutUploadDo::Succ(task.top.then_some(task.target))))
 	}
 
 	pub(super) async fn dstat<U>(url: U, follow: bool, dent: Option<DirEntry>) -> io::Result<Stat>

@@ -58,11 +58,11 @@ impl<'a> Engine for Engines<'a> {
 
 	async fn file(&self) -> io::Result<File> { dispatch!(self, file) }
 
-	async fn hard_link<P>(&self, to: P) -> io::Result<()>
+	async fn hardlink<P>(&self, to: P, follow: bool, force: bool) -> io::Result<()>
 	where
 		P: DynPath,
 	{
-		dispatch!(self, hard_link, to)
+		dispatch!(self, hardlink, to, follow, force)
 	}
 
 	async fn lstat(&self) -> io::Result<Stat> { dispatch!(self, lstat) }
@@ -75,6 +75,10 @@ impl<'a> Engine for Engines<'a> {
 			K::Sftp => Self::Me::Sftp(super::sftp::Sftp::new(url).await?),
 			K::Mount | K::Hub | K::Scope | K::View => Self::Me::Lua(super::lua::Lua::new(url).await?),
 		})
+	}
+
+	async fn prepare(&self, from: Url<'_>, stat: Stat, force: bool) -> io::Result<Option<UrlBuf>> {
+		dispatch!(self, prepare, from, stat, force)
 	}
 
 	async fn read_dir(self) -> io::Result<Self::ReadDir> { dispatch!(self, read_dir) }
@@ -100,37 +104,37 @@ impl<'a> Engine for Engines<'a> {
 
 	async fn remove_file(&self) -> io::Result<()> { dispatch!(self, remove_file) }
 
-	async fn rename<P>(&self, to: P) -> io::Result<()>
+	async fn rename<U>(&self, to: U) -> io::Result<UrlBuf>
 	where
-		P: DynPath,
+		U: AsUrl,
 	{
 		dispatch!(self, rename, to)
+	}
+
+	async fn same_entry(&self, other: Url<'_>) -> io::Result<bool> {
+		dispatch!(self, same_entry, other)
+	}
+
+	async fn same_file(&self, other: Url<'_>) -> io::Result<bool> {
+		dispatch!(self, same_file, other)
 	}
 
 	async fn set_attrs(&self, attrs: Attrs) -> io::Result<()> { dispatch!(self, set_attrs, attrs) }
 
 	async fn stat(&self) -> io::Result<Stat> { dispatch!(self, stat) }
 
-	async fn symlink<S, F>(&self, original: S, is_dir: F) -> io::Result<()>
+	async fn symlink_dir<S>(&self, original: S, force: bool) -> io::Result<()>
 	where
 		S: AsStrand,
-		F: AsyncFnOnce() -> io::Result<bool>,
 	{
-		dispatch!(self, symlink, original, is_dir)
+		dispatch!(self, symlink_dir, original, force)
 	}
 
-	async fn symlink_dir<S>(&self, original: S) -> io::Result<()>
+	async fn symlink_file<S>(&self, original: S, force: bool) -> io::Result<()>
 	where
 		S: AsStrand,
 	{
-		dispatch!(self, symlink_dir, original)
-	}
-
-	async fn symlink_file<S>(&self, original: S) -> io::Result<()>
-	where
-		S: AsStrand,
-	{
-		dispatch!(self, symlink_file, original)
+		dispatch!(self, symlink_file, original, force)
 	}
 
 	async fn trash(&self) -> io::Result<()> { dispatch!(self, trash) }

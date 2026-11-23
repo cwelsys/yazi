@@ -1,4 +1,4 @@
-use std::{ffi::{CString, c_char, c_void}, fs::{self, File, OpenOptions, Permissions}, io, mem::ManuallyDrop, os::{fd::AsRawFd, macos::fs::MetadataExt as _, unix::{ffi::OsStrExt, fs::{MetadataExt, OpenOptionsExt}}}};
+use std::{ffi::{CString, c_char, c_void}, fs::{self, File, Metadata, OpenOptions, Permissions}, io, mem::ManuallyDrop, os::{fd::AsRawFd, macos::fs::MetadataExt as _, unix::{ffi::OsStrExt, fs::{MetadataExt, OpenOptionsExt}}}};
 
 use scopeguard::guard;
 use yazi_shim::nonneg_ok;
@@ -16,7 +16,7 @@ impl Copier {
 
 		// New compressed targets need owner access, restore source permissions after copying.
 		let compressed = meta.st_flags() & libc::UF_COMPRESSED != 0;
-		let dist = self.open_dist(if compressed { 0o600 } else { meta.mode() })?;
+		let dist = self.open_dist(&meta, if compressed { 0o600 } else { meta.mode() })?;
 
 		if compressed {
 			Decmpfs::new(&src, &dist, &meta).copy(self)?;
@@ -37,7 +37,7 @@ impl Copier {
 			nonneg_ok(unsafe { libc::fclonefileat(src.as_raw_fd(), libc::AT_FDCWD, path.as_ptr(), 0) });
 
 		match result {
-			Ok(()) => {
+			Ok(_) => {
 				self.progress.update(len);
 				if let Ok(times) = self.attrs.try_into() {
 					fs::set_times(&self.to, times).ok();
@@ -69,7 +69,7 @@ impl Copier {
 			}) {
 				// An attribute may disappear during copying: retry ENOATTR with fresh metadata.
 				Err(e) if e.raw_os_error() == Some(libc::ENOATTR) && self.retry(&e) => self.reset()?,
-				Ok(()) => return Ok(true),
+				Ok(_) => return Ok(true),
 				Err(e) => {
 					Self::skip_attrs(e)?;
 					// Failed calls can cache incomplete metadata; start DATA and SECURITY with a fresh state.
@@ -117,7 +117,7 @@ impl Copier {
 
 			match self.error.take().map_or(result, Err) {
 				Err(e) if e.raw_os_error() == Some(libc::ENOATTR) && self.retry(&e) => {}
-				Ok(()) => return Ok(()),
+				Ok(_) => return Ok(()),
 				Err(e) => break Self::skip_attrs(e)?,
 			}
 		}
@@ -135,20 +135,20 @@ impl Copier {
 		OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(&self.from)
 	}
 
-	fn open_dist(&self, mode: u32) -> io::Result<File> {
+	fn open_dist(&self, src: &Metadata, mode: u32) -> io::Result<File> {
 		self.check()?;
 
-		let file = OpenOptions::new()
+		let dist = OpenOptions::new()
 			.write(true)
 			.create(true)
 			.mode(mode)
 			.custom_flags(libc::O_NONBLOCK)
 			.open(&self.to)?;
 
-		_ = Self::file_meta(&file)?; // Ensure the file is regular.
-		file.set_len(0)?;
+		Self::ensure_distinct(src, &dist)?;
+		dist.set_len(0)?;
 
-		Ok(file)
+		Ok(dist)
 	}
 
 	pub(super) fn retry(&mut self, error: &io::Error) -> bool {

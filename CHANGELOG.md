@@ -23,6 +23,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/):
 - Custom sorting ([#4363])
 - Windows drives view ([#4412])
 - Experimental `ya.iter()` iterator ([#4483])
+- Server-side file copies over SFTP ([#4531])
+- Expand and complete `~username` paths on Unix and Windows ([#4530])
 - New `fs.move()` API ([#4521])
 - Dynamic virtual filesystem Lua API ([#4338])
 - `update` methods to dynamic Lua APIs ([#4389])
@@ -1941,3 +1943,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/):
 [#4514]: https://github.com/sxyazi/yazi/pull/4514
 [#4521]: https://github.com/sxyazi/yazi/pull/4521
 [#4525]: https://github.com/sxyazi/yazi/pull/4525
+[#4530]: https://github.com/sxyazi/yazi/pull/4530
+[#4531]: https://github.com/sxyazi/yazi/pull/4531

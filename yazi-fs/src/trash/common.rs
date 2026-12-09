@@ -1,4 +1,4 @@
-use std::{fs, io::{self, ErrorKind}, path::Path};
+use std::{fs, io::{self, ErrorKind}, mem::DropGuard, path::Path};
 
 use super::{Trash, TrashEntry};
 
@@ -36,13 +36,13 @@ impl Trash {
 			Err(e) => return Err(e),
 		}
 
-		let reserved = scopeguard::guard(to, |to| {
+		let reserved = DropGuard::new(to, |to| {
 			_ = if is_dir { fs::remove_dir_all(to) } else { fs::remove_file(to) };
 		});
 
 		match fs::rename(from, to) {
 			Ok(()) => {
-				scopeguard::ScopeGuard::into_inner(reserved);
+				DropGuard::dismiss(reserved);
 				Ok(())
 			}
 			Err(e) if e.kind() == ErrorKind::CrossesDevices => {
@@ -50,7 +50,7 @@ impl Trash {
 					fs::remove_file(to)?;
 				}
 				Self::copy_tree(from, to, &meta)?;
-				scopeguard::ScopeGuard::into_inner(reserved);
+				DropGuard::dismiss(reserved);
 				if is_dir { fs::remove_dir_all(from) } else { fs::remove_file(from) }
 			}
 			Err(e) => Err(e),

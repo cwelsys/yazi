@@ -30,11 +30,11 @@ impl UserData for Preference {
 		fields.add_field_method_get("show_excluded", |_, me| Ok(me.show_excluded));
 
 		// Sorting
-		fields.add_cached_field("sort_by", |_, me| Ok(me.sort_by.into_str()));
-		fields.add_field_method_get("sort_sensitive", |_, me| Ok(me.sort_sensitive));
-		fields.add_field_method_get("sort_reverse", |_, me| Ok(me.sort_reverse));
-		fields.add_field_method_get("sort_dir_first", |_, me| Ok(me.sort_dir_first));
-		fields.add_field_method_get("sort_translit", |_, me| Ok(me.sort_translit));
-		fields.add_field_method_get("sort_fallback", |_, me| Ok(me.sort_fallback.into_str()));
+		fields.add_cached_field("sort_by", |_, me| Ok(me.sorter.by.into_str()));
+		fields.add_field_method_get("sort_sensitive", |_, me| Ok(me.sorter.sensitive));
+		fields.add_field_method_get("sort_reverse", |_, me| Ok(me.sorter.reverse));
+		fields.add_field_method_get("sort_dir_first", |_, me| Ok(me.sorter.dir_first));
+		fields.add_field_method_get("sort_translit", |_, me| Ok(me.sorter.translit));
+		fields.add_field_method_get("sort_fallback", |_, me| Ok(me.sorter.fallback.into_str()));
 	}
 }

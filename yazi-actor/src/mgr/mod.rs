@@ -5,6 +5,7 @@ yazi_macro::mod_flat!(
 	bulk_exit
 	bulk_rename
 	cd
+	checkpoint
 	close
 	copy
 	create
@@ -43,6 +44,7 @@ yazi_macro::mod_flat!(
 	spot
 	stash
 	suspend
+	sync
 	tab_close
 	tab_create
 	tab_rename

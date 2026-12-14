@@ -60,12 +60,12 @@ fn toggling_show_excluded_reveals_and_conceals_again() {
 	yazi_shared::init_tests();
 	let mut entries = loaded();
 
-	entries.set_show_excluded(true);
+	entries.set_excluded(true);
 	let mut shown = visible(&entries);
 	shown.sort();
 	assert_eq!(shown, ["/p/a", "/p/secret"]);
 
-	entries.set_show_excluded(false);
+	entries.set_excluded(false);
 	assert_eq!(visible(&entries), ["/p/a"]);
 }
 
@@ -73,7 +73,7 @@ fn toggling_show_excluded_reveals_and_conceals_again() {
 fn an_update_while_revealed_keeps_the_entry_visible() {
 	yazi_shared::init_tests();
 	let mut entries = loaded();
-	entries.set_show_excluded(true);
+	entries.set_excluded(true);
 
 	let mut files = HashMap::new();
 	files.insert(file("secret").key().to_owned(), file("secret"));

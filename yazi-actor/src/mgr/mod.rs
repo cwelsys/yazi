@@ -41,6 +41,7 @@ yazi_macro::mod_flat!(
 	seek
 	shell
 	sort
+	sort_pane
 	spot
 	stash
 	suspend

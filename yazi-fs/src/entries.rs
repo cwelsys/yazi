@@ -1,9 +1,9 @@
-use std::{mem, ops::{Deref, DerefMut, Not}};
+use std::{mem, ops::{Deref, DerefMut}};
 
 use hashbrown::{HashMap, HashSet};
 use yazi_shared::{id::Id, path::{PathBufDyn, PathDyn, PathLike}};
 
-use super::{ExcludeFilter, FilesSorter, Filter};
+use super::{ExcludeFilter, FilesSorter, Filter, Visibility};
 use crate::{SortBy, file::File, files::Files, op::{FILES_TICKET, FilesCause}};
 
 #[derive(Default)]
@@ -18,11 +18,8 @@ pub struct Entries {
 	pub sizes: HashMap<PathBufDyn, u64>,
 	pub ranks: HashMap<PathBufDyn, i64>,
 
-	sorter:        FilesSorter,
-	filter:        Option<Filter>,
-	show_hidden:   bool,
-	show_excluded: bool,
-	excludes:      Option<ExcludeFilter>,
+	sorter:     FilesSorter,
+	visibility: Visibility,
 }
 
 impl Deref for Entries {
@@ -36,56 +33,50 @@ impl DerefMut for Entries {
 }
 
 impl Entries {
-	pub fn new(show_hidden: bool) -> Self { Self { show_hidden, ..Default::default() } }
+	pub fn new(hidden: bool) -> Self {
+		Self { visibility: Visibility::new(hidden), ..Default::default() }
+	}
 
 	pub fn update_full(&mut self, files: Files) {
 		self.ticket = FILES_TICKET.next();
 
-		let (hidden, items) = self.split_files(files);
-		if !(items.is_empty() && self.items.is_empty()) {
-			self.bump_revision(1, FilesCause::Full);
-		}
+		self.hidden = Files::default();
+		let items = self.visibility.split(files, &mut self.hidden);
 
-		(self.hidden, self.items) = (hidden, items);
+		self.bump_revision(!items.is_empty() || !self.items.is_empty(), FilesCause::Full);
+		self.items = items;
 	}
 
 	pub fn update_part(&mut self, files: Files, ticket: Id) {
-		if !files.is_empty() {
-			if ticket != self.ticket {
-				return;
-			}
-
-			let (hidden, items) = self.split_files(files);
-			if !items.is_empty() {
-				self.bump_revision(1, FilesCause::Part);
-			}
-
-			self.hidden.extend(hidden);
-			self.items.extend(items);
-			return;
-		}
-
-		self.ticket = ticket;
-		self.hidden.clear();
-		if !self.items.is_empty() {
-			self.bump_revision(1, FilesCause::Part);
+		if files.is_empty() {
+			self.ticket = ticket;
+			self.bump_revision(!self.items.is_empty(), FilesCause::Part);
+			self.hidden.clear();
 			self.items.clear();
+		} else if ticket == self.ticket {
+			let items = self.visibility.split(files, &mut self.hidden);
+			self.bump_revision(!items.is_empty(), FilesCause::Part);
+			self.items.extend(items);
 		}
 	}
 
-	pub fn update_size(&mut self, sizes: HashMap<PathBufDyn, u64>) {
-		self.sizes.reserve(if self.sizes.is_empty() { sizes.len() } else { sizes.len().div_ceil(2) });
-
+	pub fn update_size(&mut self, mut sizes: HashMap<PathBufDyn, u64>) {
 		let mut changed = false;
+
+		if self.sizes.is_empty() {
+			sizes.retain(|key, _| !key.is_empty());
+			(changed, self.sizes) = (!sizes.is_empty(), mem::take(&mut sizes));
+		} else {
+			self.sizes.reserve(sizes.len().div_ceil(2));
+		}
+
 		for (key, size) in sizes {
 			if !key.is_empty() {
 				changed |= self.sizes.insert(key, size) != Some(size);
 			}
 		}
 
-		if changed && self.sorter.by == SortBy::Size {
-			self.bump_revision(1, FilesCause::Size);
-		}
+		self.bump_revision(changed && self.sorter.by == SortBy::Size, FilesCause::Size);
 	}
 
 	pub fn update_rank(&mut self, mut ranks: HashMap<PathBufDyn, i64>) {
@@ -108,69 +99,59 @@ impl Entries {
 			};
 		}
 
-		if changed && self.sorter.by == SortBy::Custom {
-			self.bump_revision(1, FilesCause::Rank);
-		}
+		self.bump_revision(changed && self.sorter.by == SortBy::Custom, FilesCause::Rank);
 	}
 
 	pub fn update_fail(&mut self) {
 		self.ticket = FILES_TICKET.next();
-		self.bump_revision(self.items.is_empty().not() as u64, FilesCause::Fail);
+		self.bump_revision(!self.items.is_empty(), FilesCause::Fail);
 
 		self.hidden.clear();
 		self.items.clear();
 	}
 
 	pub fn update_create(&mut self, files: Files) {
-		if files.is_empty() {
-			return;
+		let len = self.items.len();
+		let mut hidden = Files::default();
+		let items = self.visibility.split(files, &mut hidden);
+
+		for (src, dst) in [(items, &mut self.items), (hidden, &mut self.hidden)] {
+			if src.is_empty() {
+				continue;
+			}
+
+			let mut todo: HashMap<_, _> = src.into_iter().map(|f| (f.key().to_owned(), f)).collect();
+			for f in &*dst {
+				if todo.remove(&f.key()).is_some() && todo.is_empty() {
+					break;
+				}
+			}
+
+			dst.extend(todo.into_values());
 		}
 
-		macro_rules! go {
-			($dst:expr, $src:expr, $inc:literal) => {
-				let mut todo: HashMap<_, _> = $src.into_iter().map(|f| (f.key().to_owned(), f)).collect();
-				for f in &$dst {
-					if todo.remove(&f.key()).is_some() && todo.is_empty() {
-						break;
-					}
-				}
-				if !todo.is_empty() {
-					self.bump_revision($inc, FilesCause::Create);
-					$dst.extend(todo.into_values());
-				}
-			};
-		}
-
-		let (hidden, items) = self.split_files(files);
-		if !items.is_empty() {
-			go!(self.items, items, 1);
-		}
-		if !hidden.is_empty() {
-			go!(self.hidden, hidden, 0);
-		}
+		self.bump_revision(self.items.len() != len, FilesCause::Create);
 	}
 
-	pub fn update_delete(&mut self, mut keys: HashSet<PathBufDyn>) -> Vec<usize> {
+	/// Returns the number of visible entries removed before the given index.
+	pub fn update_delete(&mut self, mut keys: HashSet<PathBufDyn>, before: usize) -> usize {
 		keys.retain(|k| !k.is_empty());
-		let mut deleted = Vec::with_capacity(keys.len());
 
-		if !keys.is_empty() {
-			let mut i = 0;
-			self.items.retain(|f| {
-				let b = keys.remove(&f.key());
-				if b {
-					deleted.push(i)
-				}
-				i += 1;
-				!b
-			});
-		}
+		let (total, mut deleted, mut i) = (keys.len(), 0, 0);
+		let remove = |f: &mut File| {
+			let found = keys.remove(&f.key());
 
-		if !keys.is_empty() {
-			self.hidden.retain(|f| !keys.remove(&f.key()));
-		}
+			deleted += (found && i < before) as usize;
+			i += 1;
 
-		self.bump_revision(deleted.is_empty().not() as u64, FilesCause::Delete);
+			found
+		};
+
+		self.items.extract_if(.., remove).take(total).for_each(drop);
+		let remaining = keys.len();
+		self.hidden.extract_if(.., |f| keys.remove(&f.key())).take(remaining).for_each(drop);
+
+		self.bump_revision(remaining != total, FilesCause::Delete);
 		deleted
 	}
 
@@ -183,49 +164,38 @@ impl Entries {
 			return Default::default();
 		}
 
-		macro_rules! go {
-			($dst:expr, $src:expr, $inc:literal) => {
-				let mut b = true;
-				for i in 0..$dst.len() {
-					if let Some(f) = $src.remove(&$dst[i].key()) {
-						b = b && $dst[i].hits(&f);
-						b = b && $dst[i].url == f.url;
+		let update = |src: &mut HashMap<PathBufDyn, File>, dst: &mut [File]| {
+			if src.is_empty() {
+				return false;
+			}
 
-						$dst[i] = f;
-						if $src.is_empty() {
-							break;
-						}
-					}
+			let mut changed = false;
+			for f in dst {
+				let Some(new) = src.remove(&f.key()) else { continue };
+				changed = changed || !f.hits(&new) || f.url != new.url;
+
+				*f = new;
+				if src.is_empty() {
+					break;
 				}
-				self.bump_revision(if b { 0 } else { $inc }, FilesCause::Update);
-			};
-		}
+			}
 
-		let (mut hidden, mut items) = if self.concealing() {
-			files.into_iter().partition(|(_, f)| self.conceals(f))
-		} else {
-			(HashMap::new(), files)
+			changed
 		};
 
-		if !items.is_empty() {
-			go!(self.items, items, 1);
-		}
-		if !hidden.is_empty() {
-			go!(self.hidden, hidden, 0);
-		}
-		(hidden, items)
+		let mut hidden = self.visibility.extract_hidden(&mut files);
+
+		let changed = update(&mut files, &mut self.items);
+		update(&mut hidden, &mut self.hidden);
+
+		self.bump_revision(changed, FilesCause::Update);
+		(hidden, files)
 	}
 
-	pub fn update_upsert(&mut self, mut files: HashMap<PathBufDyn, File>) {
-		files.retain(|k, f| !k.is_empty() && !f.key().is_empty());
-		if files.is_empty() {
-			return;
-		}
-
+	pub fn update_upsert(&mut self, files: HashMap<PathBufDyn, File>) {
 		let revision = self.revision;
-		self.update_delete(
-			files.iter().filter(|&(k, f)| k != f.key()).map(|(_, f)| f.key().into()).collect(),
-		);
+		let renamed = files.iter().filter(|&(k, f)| k != f.key() && !k.is_empty());
+		self.update_delete(renamed.map(|(_, f)| f.key().into()).collect(), 0);
 
 		let (hidden, items) = self.update_existing(files);
 		if self.revision != revision {
@@ -233,10 +203,8 @@ impl Entries {
 		}
 
 		self.hidden.extend(hidden.into_values());
-		if !items.is_empty() {
-			self.bump_revision(1, FilesCause::Upsert);
-			self.items.extend(items.into_values());
-		}
+		self.bump_revision(!items.is_empty(), FilesCause::Upsert);
+		self.items.extend(items.into_values());
 	}
 
 	pub fn catchup_revision(&mut self) -> bool {
@@ -249,33 +217,12 @@ impl Entries {
 		true
 	}
 
-	fn bump_revision(&mut self, delta: u64, cause: FilesCause) {
-		if delta != 0 {
-			self.revision += delta;
+	fn bump_revision(&mut self, changed: bool, cause: FilesCause) -> bool {
+		if changed {
+			self.revision += 1;
 			self.cause = cause;
 		}
-	}
-
-	fn split_files(&self, files: impl IntoIterator<Item = File>) -> (Files, Files) {
-		let files = files.into_iter().filter(|f| !f.key().is_empty());
-		if self.concealing() {
-			files.partition(|f| self.conceals(f))
-		} else {
-			(Files::default(), files.collect())
-		}
-	}
-
-	// Whether anything can be concealed at all; when nothing can, partitioning is
-	// pure overhead.
-	#[inline]
-	fn concealing(&self) -> bool {
-		!self.show_hidden || self.filter.is_some() || (self.excludes.is_some() && !self.show_excluded)
-	}
-
-	fn conceals(&self, file: &File) -> bool {
-		(file.is_hidden() && !self.show_hidden)
-			|| self.filter.as_ref().is_some_and(|ft| !ft.matches(file.urn()))
-			|| (!self.show_excluded && self.excludes.as_ref().is_some_and(|ex| ex.matches(file)))
+		changed
 	}
 }
 
@@ -298,78 +245,87 @@ impl Entries {
 	pub fn sorter(&self) -> &FilesSorter { &self.sorter }
 
 	pub fn set_sorter(&mut self, sorter: FilesSorter) {
-		if self.sorter != sorter {
-			self.sorter = sorter;
-			self.bump_revision(1, FilesCause::Sort);
-		}
+		let changed = self.sorter.update(sorter);
+		self.bump_revision(changed, FilesCause::Sort);
 	}
 
 	// --- Filter
 	#[inline]
-	pub fn filter(&self) -> Option<&Filter> { self.filter.as_ref() }
+	pub fn filter(&self) -> Option<&Filter> { self.visibility.filter.as_ref() }
 
-	pub fn set_filter(&mut self, filter: Option<Filter>) -> bool {
-		if self.filter == filter {
+	/// Returns whether any previously hidden entries became visible.
+	pub fn set_filter(&mut self, new: Option<Filter>) -> bool {
+		if self.visibility.filter == new {
 			return false;
 		}
 
-		self.filter = filter;
-		if self.filter.is_none() {
-			let take = mem::take(&mut self.hidden);
-			let (hidden, items) = self.split_files(take);
-
-			self.hidden = hidden;
-			if !items.is_empty() {
-				self.items.extend(items);
-				self.sorter.sort(&mut self.items, &self.sizes, &self.ranks);
-			}
-			return true;
+		let recheck = self.visibility.replace_filter(new).map_or(0, |_| self.hidden.len());
+		if let Some(filter) = &self.visibility.filter {
+			self.hidden.extend(self.items.extract_if(.., |f| !filter.matches(f.urn())));
 		}
 
-		let it = mem::take(&mut self.items).into_iter().chain(mem::take(&mut self.hidden));
-		(self.hidden, self.items) = self.split_files(it);
-		self.sorter.sort(&mut self.items, &self.sizes, &self.ranks);
-		true
+		let revealed = self.reveal(recheck);
+		if self.visibility.filter.is_none() {
+			self.hidden.shrink_to_fit(); // Tighten memory usage a bit if the filter is removed.
+		}
+
+		revealed
 	}
 
 	// --- Excludes
 	// Which rules apply is fixed by the folder, so the matcher is set once at
 	// construction and never replaced; only `show_excluded` moves after that.
 	#[inline]
-	pub fn set_excludes(&mut self, excludes: Option<ExcludeFilter>) { self.excludes = excludes; }
+	pub fn set_excludes(&mut self, excludes: Option<ExcludeFilter>) {
+		self.visibility.excludes = excludes;
+	}
 
 	// --- Show excluded
-	#[inline]
-	pub fn show_excluded(&self) -> bool { self.show_excluded }
-
-	pub fn set_show_excluded(&mut self, state: bool) {
-		if mem::replace(&mut self.show_excluded, state) == state {
+	pub fn set_excluded(&mut self, show: bool) {
+		if self.visibility.replace_excluded(show) == show {
 			return;
 		}
 
-		let it = mem::take(&mut self.items).into_iter().chain(mem::take(&mut self.hidden));
-		(self.hidden, self.items) = self.split_files(it);
-		self.bump_revision(1, if state { FilesCause::Reveal } else { FilesCause::Conceal });
-	}
-
-	// --- Show hidden
-	pub fn set_show_hidden(&mut self, state: bool) {
-		if mem::replace(&mut self.show_hidden, state) == state {
+		if show {
+			self.reveal(self.hidden.len());
 			return;
 		}
 
 		let len = self.items.len();
-		let take =
-			if self.show_hidden { mem::take(&mut self.hidden) } else { mem::take(&mut self.items) };
-		if take.is_empty() {
+		if let Some(excludes) = &self.visibility.excludes {
+			self.hidden.extend(self.items.extract_if(.., |f| excludes.matches(f)));
+		}
+
+		let cause = self.cause.conceal(self.version != self.revision);
+		self.bump_revision(self.items.len() != len, cause);
+	}
+
+	// --- Show hidden
+	pub fn set_hidden(&mut self, show: bool) {
+		if self.visibility.replace_hidden(show) == show {
 			return;
 		}
 
-		let (hidden, items) = self.split_files(take);
-		self.hidden.extend(hidden);
-		self.items.extend(items);
+		if show {
+			self.reveal(self.hidden.len());
+			return;
+		}
 
-		let cause = if state { FilesCause::Reveal } else { FilesCause::Conceal };
-		self.bump_revision((self.items.len() != len) as u64, cause);
+		let len = self.items.len();
+		self.hidden.extend(self.items.extract_if(.., |f| f.is_hidden()));
+
+		let cause = self.cause.conceal(self.version != self.revision);
+		self.bump_revision(self.items.len() != len, cause);
+	}
+
+	fn reveal(&mut self, end: usize) -> bool {
+		let len = self.items.len();
+		if self.visibility.is_unrestricted() {
+			self.items.append(&mut self.hidden);
+		} else {
+			self.items.extend(self.hidden.extract_if(..end, |f| self.visibility.visible(f)));
+		}
+
+		self.bump_revision(self.items.len() != len, FilesCause::Reveal)
 	}
 }

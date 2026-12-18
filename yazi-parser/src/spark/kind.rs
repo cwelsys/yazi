@@ -3,6 +3,9 @@ use strum::{Display, IntoStaticStr};
 #[derive(Clone, Copy, Debug, Display, Eq, IntoStaticStr, PartialEq)]
 #[strum(serialize_all = "kebab-case")]
 pub enum SparkKind {
+	// app:press
+	KeyAppPress,
+
 	// app:title
 	IndAppTitle,
 
@@ -24,9 +27,8 @@ pub enum SparkKind {
 	// mgr:sort
 	KeySort,
 	IndSort,
-	// mgr:sort_pane
-	KeySortPane,
-	IndSortPane,
+	// mgr:sort_dir
+	IndSortDir,
 	// mgr:stash
 	IndStash,
 	RelayStash,

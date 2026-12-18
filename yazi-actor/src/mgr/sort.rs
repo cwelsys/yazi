@@ -4,7 +4,7 @@ use yazi_macro::succ;
 use yazi_parser::{mgr::{SortForm, SortFormFor}, spark::SparkKind};
 use yazi_shared::{Source, data::Data};
 
-use crate::{Actor, act, delegate, mgr::{Checkpoint, SortPane}};
+use crate::{Actor, act, mgr::Checkpoint};
 
 pub struct Sort;
 
@@ -16,16 +16,17 @@ impl Actor for Sort {
 	fn act(cx: &mut Ctx, form: Self::Form) -> Result<Data> {
 		if cx.level == 1 {
 			let cx = &mut Checkpoint::new(cx);
-			Self::apply(cx, form)?;
+			Self::apply(cx, form);
 			return act!(mgr:sync, cx);
 		}
 
-		Self::apply(cx, form)
+		Self::apply(cx, form);
+		succ!()
 	}
 
-	fn hook(cx: &Ctx, form: &Self::Form) -> Option<SparkKind> {
+	fn hook(cx: &Ctx, _: &Self::Form) -> Option<SparkKind> {
 		match cx.source() {
-			Source::Ind if form.force || Self::pending(cx).next().is_some() => Some(SparkKind::IndSort),
+			Source::Ind => Some(SparkKind::IndSort),
 			Source::Key => Some(SparkKind::KeySort),
 			_ => None,
 		}
@@ -33,26 +34,13 @@ impl Actor for Sort {
 }
 
 impl Sort {
-	fn apply(cx: &mut Ctx, form: SortForm) -> Result<Data> {
-		if form.r#for != SortFormFor::Tab {
-			return delegate!(mgr:sort_pane, cx, form);
+	fn apply(cx: &mut Ctx, form: SortForm) {
+		let Some(sorter) = form.propose(cx.tab().pref.sorter) else { return };
+
+		if form.r#for == SortFormFor::Tab {
+			cx.tab_mut().pref.sorter = sorter;
+		} else if let Some(folder) = form.r#for.folder_mut(cx) {
+			folder.entries.set_sorter(sorter);
 		}
-
-		let pref = &mut cx.tab_mut().pref;
-		if let Some(new) = form.propose(pref.sorter) {
-			pref.sorter = new;
-		}
-
-		for pane in Self::pending(cx) {
-			delegate!(mgr:sort_pane, cx, pane).ok();
-		}
-
-		succ!()
-	}
-
-	fn pending(cx: &Ctx) -> impl Iterator<Item = SortFormFor> + use<> {
-		use SortFormFor::*;
-
-		[Current, Parent, Preview].map(|p| SortPane::pending(cx, p).map(|_| p)).into_iter().flatten()
 	}
 }

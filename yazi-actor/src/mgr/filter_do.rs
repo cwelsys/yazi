@@ -19,12 +19,12 @@ impl Actor for FilterDo {
 		let filter = opt.query.non_empty().map(|s| Filter::new(s, opt.case)).transpose()?;
 
 		let cx = &mut Checkpoint::new(cx);
-		let hovered = cx.hovered_key().owned();
 		let current = cx.current_mut();
+		let hovered = current.hovered_key().owned();
 
 		let revealed = current.entries.set_filter(filter);
 		if revealed && !current.stage.is_loading() {
-			current.entries.catchup_revision();
+			act!(mgr:sync, cx)?;
 		}
 
 		if hovered.as_dyn_path() != cx.hovered_key() {

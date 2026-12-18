@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use yazi_config::YAZI;
-use yazi_fs::FilesSorter;
+use yazi_fs::sorter::FilesSorter;
 
 #[derive(Clone, PartialEq)]
 pub struct Preference {

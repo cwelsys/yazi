@@ -4,7 +4,6 @@ use anyhow::Result;
 use yazi_core::{Ctx, tab::PreviewSig};
 use yazi_fs::{FolderStage, FsHash64, stat::Stat};
 use yazi_macro::render;
-use yazi_parser::mgr::SortFormFor;
 use yazi_shared::{id::Id, url::UrlBuf};
 
 use crate::act;
@@ -123,7 +122,6 @@ impl<'a, 'core> Checkpoint<'a, 'core> {
 	fn refresh_full(&mut self) -> Result<()> {
 		let cx = &mut Ctx::renew(self.cx);
 
-		act!(mgr:sort, cx).ok();
 		act!(mgr:sync, cx)?;
 		act!(mgr:peek, cx, true)?;
 		act!(mgr:watch, cx).ok();
@@ -136,8 +134,7 @@ impl<'a, 'core> Checkpoint<'a, 'core> {
 	fn refresh_incremental(&mut self) -> Result<()> {
 		let moved = self.hover_changed();
 		let sorted = self.version_changed();
-		if (moved || sorted) && self.hovered_folder().is_some() {
-			act!(mgr:sort_pane, self.cx, SortFormFor::Preview).ok();
+		if moved || sorted {
 			act!(mgr:sync, self.cx)?;
 		}
 
@@ -146,7 +143,7 @@ impl<'a, 'core> Checkpoint<'a, 'core> {
 		let watch = navigated || self.watched_dirs_changed();
 		let peek = navigated || moved || force || self.preview_sig_changed();
 		let revised = self.current_changed();
-		let paged = revised || navigated || self.version_changed();
+		let paged = revised || navigated || sorted;
 		let prework = navigated || self.prework_changed();
 
 		if peek {

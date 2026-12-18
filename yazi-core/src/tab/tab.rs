@@ -1,4 +1,4 @@
-use std::borrow::Cow;
+use std::{borrow::Cow, iter};
 
 use ratatui_core::layout::Rect;
 use yazi_binding::position::{Origin, Position};
@@ -62,6 +62,14 @@ impl Tab {
 }
 
 impl Tab {
+	pub fn folder_mut(&mut self, url: impl AsUrl) -> Option<&mut Folder> {
+		let url = url.as_url();
+		iter::once(&mut self.current)
+			.chain(self.parent.as_mut())
+			.find(|f| f.url == url)
+			.or_else(|| self.history.get_mut(url))
+	}
+
 	// --- Current
 	#[inline]
 	pub fn cwd(&self) -> Url<'_> { self.current.as_url() }

@@ -33,8 +33,6 @@ impl Actor for Reveal {
 		}
 
 		// Now, we can safely hover over the target
-		act!(mgr:hover, cx, Some(key.into()))?;
-		act!(mgr:sort, cx).ok();
-		act!(mgr:sync, cx)
+		act!(mgr:hover, cx, Some(key.into()))
 	}
 }

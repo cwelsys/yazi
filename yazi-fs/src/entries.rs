@@ -3,8 +3,8 @@ use std::{mem, ops::{Deref, DerefMut}};
 use hashbrown::{HashMap, HashSet};
 use yazi_shared::{id::Id, path::{PathBufDyn, PathDyn, PathLike}};
 
-use super::{ExcludeFilter, FilesSorter, Filter, Visibility};
-use crate::{SortBy, file::File, files::Files, op::{FILES_TICKET, FilesCause}};
+use super::{ExcludeFilter, Filter, Visibility};
+use crate::{file::File, files::Files, op::{FILES_TICKET, FilesCause}, sorter::{FilesSorter, SortBy}};
 
 #[derive(Default)]
 pub struct Entries {
@@ -248,6 +248,9 @@ impl Entries {
 		let changed = self.sorter.update(sorter);
 		self.bump_revision(changed, FilesCause::Sort);
 	}
+
+	#[inline]
+	pub fn needs_sort(&self) -> bool { self.version != self.revision && !self.items.is_empty() }
 
 	// --- Filter
 	#[inline]

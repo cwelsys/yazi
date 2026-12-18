@@ -21,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/):
 - Autocomplete VFS URLs and package IDs ([#4464], [#4535])
 - Custom border shape ([#4439])
 - Support copy/move/rename/create/symlink/etc. capabilities for the trash VFS ([#4514])
+- Truncate long filenames in the middle for better readability ([#4570])
 - Per-directory sorting ([#4562])
 - Custom sorting ([#4363])
 - Windows drives view ([#4412])
@@ -28,6 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/):
 - Server-side file copies over SFTP ([#4531])
 - Expand and complete `~username` paths on Unix and Windows ([#4530])
 - New `fs.move()` API ([#4521])
+- New `key-app-press` DDS event to remap or cancel keypresses ([#4566])
 - Dynamic virtual filesystem Lua API ([#4338])
 - `update` methods to dynamic Lua APIs ([#4389])
 - Respect user locale date format ([#4395])
@@ -56,6 +58,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/):
 - Deprecate `fs.unique()`, `fs.create()`, `fs.remove()`, and `fs.read_dir()` V1 ([#4483])
 - Deprecate `__pairs()` metamethod of `mgr::Yanked`, `tab::Selected`, and `@yank` DDS event ([#4494])
 - Deprecate `ui.Border:type()` in favor of `ui.Border:set()` ([#4439])
+- Deprecate the options table in `ui.truncate(text, opts)` ([#4570])
 
 ### Fixed
 
@@ -1952,3 +1955,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/):
 [#4543]: https://github.com/sxyazi/yazi/pull/4543
 [#4547]: https://github.com/sxyazi/yazi/pull/4547
 [#4562]: https://github.com/sxyazi/yazi/pull/4562
+[#4566]: https://github.com/sxyazi/yazi/pull/4566
+[#4570]: https://github.com/sxyazi/yazi/pull/4570

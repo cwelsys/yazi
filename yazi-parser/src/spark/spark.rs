@@ -19,6 +19,7 @@ pub enum Spark<'a> {
 	AppPlugin(crate::app::PluginForm),
 	AppPluginDo(crate::app::PluginDoForm),
 	AppPassthrough(crate::app::PassthroughForm),
+	AppPress(crate::app::PressForm),
 	AppQuit(crate::app::QuitForm),
 	AppReport(yazi_term::event::Report),
 	AppReflow(crate::app::ReflowForm),
@@ -76,7 +77,7 @@ pub enum Spark<'a> {
 	Seek(crate::mgr::SeekForm),
 	Shell(crate::mgr::ShellForm),
 	Sort(crate::mgr::SortForm),
-	SortPane(crate::mgr::SortForm),
+	SortDir(crate::mgr::SortDirForm),
 	Spot(crate::mgr::SpotOpt),
 	Stash(crate::mgr::StashForm),
 	Suspend(crate::VoidForm),
@@ -171,6 +172,8 @@ impl<'a> Spark<'a> {
 		use SparkKind::*;
 
 		Ok(match kind {
+			// app:press
+			KeyAppPress => Self::AppPress(<_>::from_lua(value, lua)?),
 			// app:title
 			IndAppTitle => Self::AppTitle(<_>::from_lua(value, lua)?),
 
@@ -184,8 +187,8 @@ impl<'a> Spark<'a> {
 			KeyLeave | IndLeave | EmitLeave | RelayLeave => Self::Leave(<_>::from_lua(value, lua)?),
 			// mgr:sort
 			KeySort | IndSort => Self::Sort(<_>::from_lua(value, lua)?),
-			// mgr:sort_pane
-			KeySortPane | IndSortPane => Self::SortPane(<_>::from_lua(value, lua)?),
+			// mgr:sort_dir
+			IndSortDir => Self::SortDir(<_>::from_lua(value, lua)?),
 			// mgr:stash
 			IndStash | RelayStash => Self::Stash(<_>::from_lua(value, lua)?),
 			// mgr:update_files
@@ -225,6 +228,7 @@ impl<'a> IntoLua for Spark<'a> {
 			Self::AppPlugin(b) => b.into_lua(lua),
 			Self::AppPluginDo(b) => b.into_lua(lua),
 			Self::AppPassthrough(b) => b.into_lua(lua),
+			Self::AppPress(b) => b.into_lua(lua),
 			Self::AppQuit(b) => b.into_lua(lua),
 			Self::AppReport(b) => b.into_lua(lua),
 			Self::AppReflow(b) => b.into_lua(lua),
@@ -281,7 +285,8 @@ impl<'a> IntoLua for Spark<'a> {
 			Self::Reveal(b) => b.into_lua(lua),
 			Self::Seek(b) => b.into_lua(lua),
 			Self::Shell(b) => b.into_lua(lua),
-			Self::Sort(b) | Self::SortPane(b) => b.into_lua(lua),
+			Self::Sort(b) => b.into_lua(lua),
+			Self::SortDir(b) => b.into_lua(lua),
 			Self::Spot(b) => b.into_lua(lua),
 			Self::Stash(b) => b.into_lua(lua),
 			Self::Suspend(b) => b.into_lua(lua),
@@ -411,6 +416,7 @@ try_from_spark!(crate::app::QuitForm, app:quit, mgr:quit);
 try_from_spark!(yazi_term::event::Report, app:report);
 try_from_spark!(crate::app::ReflowForm, app:reflow, app:resize, app:resume);
 try_from_spark!(crate::app::StopForm, app:stop);
+try_from_spark!(crate::app::PressForm, app:press);
 try_from_spark!(crate::app::TitleForm, app:title);
 try_from_spark!(crate::app::UpdateProgressForm, app:update_progress);
 try_from_spark!(crate::cmp::CloseForm, cmp:close);
@@ -449,7 +455,8 @@ try_from_spark!(crate::mgr::RenameForm, mgr:rename);
 try_from_spark!(crate::mgr::RevealForm, mgr:reveal);
 try_from_spark!(crate::mgr::SeekForm, mgr:seek);
 try_from_spark!(crate::mgr::ShellForm, mgr:shell);
-try_from_spark!(crate::mgr::SortForm, mgr:sort, mgr:sort_pane);
+try_from_spark!(crate::mgr::SortForm, mgr:sort);
+try_from_spark!(crate::mgr::SortDirForm, mgr:sort_dir);
 try_from_spark!(crate::mgr::SpotOpt, mgr:spot);
 try_from_spark!(crate::mgr::StashForm, mgr:stash);
 try_from_spark!(crate::mgr::TabCloseForm, mgr:tab_close);

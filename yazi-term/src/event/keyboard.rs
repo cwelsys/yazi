@@ -1,3 +1,5 @@
+use std::{char, str::FromStr};
+
 use bitflags::bitflags;
 use serde::{Deserialize, Serialize};
 use strum::EnumIs;
@@ -5,7 +7,7 @@ use yazi_shim::CompactString;
 
 use crate::{ParseError, Result, bail, event::Modifiers};
 
-#[derive(Clone, Debug, Default, Eq, Hash, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub struct KeyEvent {
 	#[serde(flatten)]
 	pub code:         KeyCode,
@@ -16,7 +18,7 @@ pub struct KeyEvent {
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub basis:        Option<char>,
 	pub(crate) state: KeyEventState,
-	#[serde(skip_serializing_if = "CompactString::is_empty")]
+	#[serde(default, skip_serializing_if = "CompactString::is_empty")]
 	pub text:         CompactString,
 }
 
@@ -53,7 +55,7 @@ impl From<KeyCode> for KeyEvent {
 }
 
 // --- Kind
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum KeyEventKind {
 	#[default]
@@ -75,7 +77,7 @@ impl KeyEventKind {
 
 // --- State
 bitflags! {
-	#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Serialize)]
+	#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
 	pub struct KeyEventState: u8 {
 		const KEYPAD    = 1;
 		const CAPS_LOCK = 2;
@@ -127,6 +129,12 @@ pub enum KeyCode {
 	Fn(u8),
 	Modifier(ModifierKeyCode),
 	Media(MediaKeyCode),
+}
+
+impl FromStr for KeyCode {
+	type Err = char::ParseCharError;
+
+	fn from_str(value: &str) -> Result<Self, Self::Err> { value.parse().map(Self::Char) }
 }
 
 impl KeyCode {
@@ -251,7 +259,6 @@ impl KeyCode {
 
 // --- Modifier key
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
-#[serde(untagged)]
 pub enum ModifierKeyCode {
 	LeftShift,
 	LeftControl,
@@ -271,7 +278,6 @@ pub enum ModifierKeyCode {
 
 // --- Media key
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
-#[serde(untagged)]
 pub enum MediaKeyCode {
 	Play,
 	Pause,

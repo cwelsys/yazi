@@ -37,16 +37,22 @@ macro_rules! delegate {
 	};
 
 	(@run $layer:ident : $name:ident, $cx:ident, $form:ident) => {{
+		type Actor = $crate::act!($layer:$name);
+
 		#[cfg(debug_assertions)]
 		$cx.backtrace.push(concat!(stringify!($layer), ":", stringify!($name)));
 
-		let result = $crate::core::Preflight::act::<$crate::act!($layer:$name)>($cx, $form, |form| {
-			$crate::yazi_parser::spark!($layer:$name, form)
-		})
-		.and_then(|form| <$crate::act!($layer:$name) as $crate::Actor>::act($cx, form));
+		let kind = <Actor as $crate::Actor>::hook($cx, &$form);
+		let result = if let Some(hook) = kind.and_then($crate::core::Preflight::new) {
+			hook.run($crate::yazi_parser::spark!($layer:$name, $form), $cx)
+		} else {
+			Ok($form)
+		}
+		.and_then(|form| <Actor as $crate::Actor>::act($cx, form));
 
 		#[cfg(debug_assertions)]
 		$cx.backtrace.pop();
+
 		result
 	}};
 	(@form $cx:expr, $action:expr) => {

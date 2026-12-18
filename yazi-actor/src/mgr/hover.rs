@@ -2,7 +2,7 @@ use anyhow::Result;
 use yazi_core::Ctx;
 use yazi_dds::Pubsub;
 use yazi_macro::{log_if_err, render, succ, tab};
-use yazi_parser::mgr::{HoverForm, SortFormFor};
+use yazi_parser::mgr::HoverForm;
 use yazi_shared::{data::Data, path::PathOptionExt, url::UrlLike};
 
 use crate::{Actor, act};
@@ -43,7 +43,6 @@ impl Actor for Hover {
 impl Hover {
 	pub(super) fn refresh(cx: &mut Ctx) -> Result<()> {
 		act!(mgr:hover, cx)?;
-		act!(mgr:sort_pane, cx, SortFormFor::Preview).ok();
 		act!(mgr:sync, cx)?;
 		act!(mgr:peek, cx)?;
 		act!(mgr:watch, cx).ok();

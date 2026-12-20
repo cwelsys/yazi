@@ -54,7 +54,7 @@ pub enum Spark<'a> {
 	FilterDo(crate::mgr::FilterForm),
 	Find(crate::mgr::FindForm),
 	FindArrow(crate::mgr::FindArrowForm),
-	FindDo(crate::mgr::FindDoForm),
+	FindDo(crate::mgr::FindForm),
 	Follow(crate::VoidForm),
 	Forward(crate::VoidForm),
 	Hardlink(crate::mgr::HardlinkForm),
@@ -134,6 +134,7 @@ pub enum Spark<'a> {
 	InputRecall(crate::input::RecallForm),
 	InputRemember(crate::VoidForm),
 	InputShow(crate::input::ShowForm),
+	InputUpdateHistory(crate::input::UpdateHistoryForm),
 
 	// Notify
 	NotifyPush(crate::notify::PushForm),
@@ -343,6 +344,7 @@ impl<'a> IntoLua for Spark<'a> {
 			Self::InputRecall(b) => b.into_lua(lua),
 			Self::InputRemember(b) => b.into_lua(lua),
 			Self::InputShow(b) => b.into_lua(lua),
+			Self::InputUpdateHistory(b) => b.into_lua(lua),
 
 			// Notify
 			Self::NotifyPush(b) => b.into_lua(lua),
@@ -437,9 +439,8 @@ try_from_spark!(crate::mgr::DownloadForm, mgr:download);
 try_from_spark!(crate::mgr::EscapeForm, mgr:escape);
 try_from_spark!(crate::mgr::FilterForm, mgr:filter, mgr:filter_do);
 try_from_spark!(crate::mgr::FindArrowForm, mgr:find_arrow);
-try_from_spark!(crate::mgr::FindDoForm, mgr:find_do);
-try_from_spark!(crate::mgr::FindForm, mgr:find);
 try_from_spark!(crate::mgr::ExcludedForm, mgr:excluded);
+try_from_spark!(crate::mgr::FindForm, mgr:find, mgr:find_do);
 try_from_spark!(crate::mgr::HardlinkForm, mgr:hardlink);
 try_from_spark!(crate::mgr::HiddenForm, mgr:hidden);
 try_from_spark!(crate::mgr::HoverForm, mgr:hover);
@@ -488,6 +489,7 @@ try_from_spark!(crate::tasks::UpdateSucceedForm, tasks:update_succeed);
 try_from_spark!(crate::which::ActivateForm, which:activate);
 try_from_spark!(yazi_dds::Payload<'a>, app:accept_payload);
 try_from_spark!(crate::input::ShowForm, input:show);
+try_from_spark!(crate::input::UpdateHistoryForm, input:update_history);
 try_from_spark!(yazi_widgets::input::parser::BackspaceOpt, input:backspace);
 try_from_spark!(yazi_widgets::input::parser::BackwardOpt, input:backward);
 try_from_spark!(yazi_widgets::input::parser::CompleteOpt, input:complete);

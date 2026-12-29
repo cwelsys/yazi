@@ -2,9 +2,10 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use yazi_fs::engine::{Engine, local::Local};
+use yazi_vfs::maybe_exists;
 
 use super::Dependency;
-use crate::shared::{copy_and_seal, maybe_exists};
+use crate::shared::copy_and_seal;
 
 impl Dependency {
 	/// Returns whether the package was newly deployed, rather than already in

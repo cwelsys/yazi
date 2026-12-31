@@ -8,26 +8,21 @@ use crate::desktop::{CommandDesktop, Launcher, Terminal};
 
 impl CommandDesktop {
 	pub(crate) async fn run(self) -> Result<()> {
-		if let Self::Open { path, here } = self {
-			return task::spawn_blocking(move || {
-				if here { Launcher::open_here(path) } else { Launcher::open(path) }
-			})
-			.await?;
+		match self {
+			Self::Open { path, here } => {
+				return task::spawn_blocking(move || {
+					if here { Launcher::open_here(path) } else { Launcher::open(path) }
+				})
+				.await?;
+			}
+			Self::Serve { portal: false } => return Dbus::FileManager.serve().await,
+			Self::Serve { portal: true } => return Dbus::Portal.serve().await,
+			Self::Enable | Self::Disable => Self::configure(self.is_enable()).await?,
+			Self::Status => {}
 		}
 
-		if let Self::Serve { portal } = self {
-			let service = if portal { Dbus::Portal } else { Dbus::FileManager };
-			return service.serve().await;
-		}
-
-		if self.is_enable() {
-			Self::configure(true).await?;
-		} else if self.is_disable() {
-			Self::configure(false).await?;
-		}
-
-		Self::report_viewer().await?;
-		Self::report_dbus().await
+		self.report_dbus().await?;
+		Self::report_viewer().await
 	}
 
 	async fn configure(enable: bool) -> Result<()> {
@@ -42,19 +37,26 @@ impl CommandDesktop {
 		.await??;
 
 		let conn = Connection::session().await?;
-		DBusProxy::new(&conn).await?.reload_config().await?;
+		let bus = DBusProxy::new(&conn).await?;
+
+		bus.reload_config().await?;
 		Dbus::stop(&conn).await?;
 
-		if !Command::new("systemctl")
-			.args(["--user", "try-restart", "xdg-desktop-portal.service"])
-			.status()
-			.await
-			.is_ok_and(|s| s.success())
-		{
+		if Portal::refresh(&bus).await.is_err() {
 			errln!("Restart xdg-desktop-portal or sign in again to reload the chooser")?;
 		}
 
 		Ok(())
+	}
+
+	async fn report_dbus(&self) -> Result<()> {
+		let conn = Connection::session().await?;
+		let bus = DBusProxy::new(&conn).await?;
+		let manager = FileManager::status(&bus, self.is_enable()).await?;
+		outln!("FileManager1: {manager}")?;
+
+		let chooser = Portal::status(&bus).await?;
+		Ok(outln!("File chooser: {chooser}")?)
 	}
 
 	async fn report_viewer() -> Result<()> {
@@ -65,16 +67,5 @@ impl CommandDesktop {
 				_ => "unknown",
 			};
 		Ok(outln!("File viewer: {viewer}")?)
-	}
-
-	async fn report_dbus() -> Result<()> {
-		let conn = Connection::session().await?;
-		let bus = DBusProxy::new(&conn).await?;
-		let manager = FileManager::status(&bus).await?;
-		outln!("FileManager1: {manager}")?;
-
-		let chooser = Portal::status(&bus).await?;
-		outln!("File chooser: {chooser}")?;
-		Ok(())
 	}
 }

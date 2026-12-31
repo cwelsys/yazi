@@ -1,8 +1,9 @@
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
-use std::{ffi::{OsStr, OsString}, path::PathBuf, process::{Command, Stdio}};
+use std::{path::{Path, PathBuf}, process::{Command, Stdio}};
 
 use anyhow::Result;
+use percent_encoding::{NON_ALPHANUMERIC, percent_encode};
 
 use super::Terminal;
 
@@ -13,7 +14,7 @@ impl Launcher {
 		let terminal = Terminal::configured()?;
 
 		let mut cmd = terminal.command()?;
-		cmd.arg(Self::entry(terminal.escape(path)));
+		cmd.arg(terminal.entry(&path));
 		cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
 
 		Ok(())
@@ -21,18 +22,16 @@ impl Launcher {
 
 	pub(super) fn open_here(path: PathBuf) -> Result<()> {
 		let mut cmd = Command::new("yazi");
-		cmd.arg(Self::entry(path));
+		cmd.arg(Self::entry("regular~://", &path));
 
 		#[cfg(unix)]
-		{
-			Err(cmd.exec().into())
-		}
+		return Err(cmd.exec().into());
 		#[cfg(windows)]
 		std::process::exit(cmd.status()?.code().unwrap_or(1));
 	}
 
-	pub(super) fn entry(path: impl AsRef<OsStr>) -> OsString {
-		OsString::from_iter(["regular://".as_ref(), path.as_ref()])
+	pub(super) fn entry(prefix: &str, path: &Path) -> String {
+		format!("{prefix}{}", percent_encode(path.as_os_str().as_encoded_bytes(), NON_ALPHANUMERIC))
 	}
 
 	#[cfg(target_os = "linux")]

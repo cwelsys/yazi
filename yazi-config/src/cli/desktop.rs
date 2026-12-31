@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use strum::{EnumIs, EnumString, VariantNames};
+use strum::{EnumIs, EnumIter, EnumString, IntoStaticStr};
 use yazi_codegen::{DeserializeOver, DeserializeOver2};
 
 #[derive(Deserialize, DeserializeOver, DeserializeOver2, Serialize)]
@@ -7,18 +7,24 @@ pub struct Desktop {
 	pub terminal: DesktopTerminal,
 }
 
-#[derive(Clone, Copy, Deserialize, EnumIs, EnumString, VariantNames, Serialize)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
+#[derive(Clone, Copy, Deserialize, EnumIs, EnumIter, EnumString, IntoStaticStr, Serialize)]
+#[serde(rename_all = "kebab-case")]
+#[strum(serialize_all = "kebab-case")]
 pub enum DesktopTerminal {
 	#[serde(rename = "")]
-	#[strum(serialize = "", disabled)]
+	#[strum(disabled)]
 	Unconfigured,
-	Kitty,
+	Alacritty,
+	Contour,
 	Foot,
-	WezTerm,
-	GnomeTerminal,
-	Konsole,
+	Footclient,
 	Ghostty,
+	GnomeTerminal,
+	Kitty,
+	Konsole,
+	Lxterminal,
+	Rio,
+	WezTerm,
 	WindowsTerminal,
+	Xterm,
 }

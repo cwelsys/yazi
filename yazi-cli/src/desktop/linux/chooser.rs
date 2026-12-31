@@ -56,7 +56,7 @@ impl Chooser<'_> {
 		let start = self.start.filter(|p| p.is_absolute()).map(Into::into).or_else(dirs::home_dir);
 		let start = start.context("Missing home directory")?;
 
-		let status = cmd.arg(Launcher::entry(start)).status().await?;
+		let status = cmd.arg(Launcher::entry("regular~://", &start)).status().await?;
 		ensure!(status.success(), "Terminal exited with {status}");
 
 		self.mode.encode_selection(&fs::read(&*tmp).await?).await

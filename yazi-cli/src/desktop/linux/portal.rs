@@ -1,7 +1,9 @@
-use anyhow::Result;
+use std::{path::PathBuf, process::Stdio, time::Duration};
+
+use anyhow::{Result, ensure};
 use ashpd::{MaybeAppID, PortalError, WindowIdentifierType, async_trait::async_trait, backend::{self, file_chooser::FileChooserImpl, request::RequestImpl}, desktop::{HandleToken, file_chooser::{OpenFileOptions, SaveFileOptions, SaveFilesOptions, SelectedFiles}}};
-use tokio::task;
-use zbus::fdo::DBusProxy;
+use tokio::{process::Command, task, time};
+use zbus::{fdo::{self, DBusProxy}, names::OwnedUniqueName};
 
 use super::{Chooser, Dbus, Integration};
 
@@ -18,6 +20,53 @@ impl Portal {
 			"configured"
 		} else {
 			"disabled"
+		})
+	}
+
+	pub(super) async fn refresh(bus: &DBusProxy<'_>) -> Result<()> {
+		let Some(owner) = Self::desktop_owner(bus).await? else { return Ok(()) };
+		let exe = Dbus::executable(bus, &owner).await;
+
+		if Self::restart(bus, &owner).await? {
+			return Ok(());
+		}
+
+		Self::replace(bus, &owner, exe?).await
+	}
+
+	async fn restart(bus: &DBusProxy<'_>, owner: &OwnedUniqueName) -> Result<bool> {
+		let _ = Command::new("systemctl")
+			.args(["--user", "try-restart", "xdg-desktop-portal.service"])
+			.stdout(Stdio::null())
+			.stderr(Stdio::null())
+			.status()
+			.await;
+		Ok(Self::desktop_owner(bus).await?.is_some_and(|now| now != *owner))
+	}
+
+	async fn replace(bus: &DBusProxy<'_>, owner: &OwnedUniqueName, exe: PathBuf) -> Result<()> {
+		ensure!(exe.ends_with("xdg-desktop-portal"), "Unexpected portal executable: {exe:?}");
+		let mut child = Command::new(exe)
+			.arg("--replace")
+			.stdin(Stdio::null())
+			.stdout(Stdio::null())
+			.stderr(Stdio::null())
+			.spawn()?;
+
+		time::timeout(Duration::from_secs(5), async {
+			while Self::desktop_owner(bus).await?.is_none_or(|now| now == *owner) {
+				ensure!(child.try_wait()?.is_none(), "xdg-desktop-portal exited before replacement");
+				time::sleep(Duration::from_millis(100)).await;
+			}
+			Ok(())
+		})
+		.await?
+	}
+
+	async fn desktop_owner(bus: &DBusProxy<'_>) -> Result<Option<OwnedUniqueName>> {
+		Ok(match bus.get_name_owner("org.freedesktop.portal.Desktop".try_into()?).await {
+			Err(fdo::Error::NameHasNoOwner(_)) => None,
+			result => Some(result?),
 		})
 	}
 

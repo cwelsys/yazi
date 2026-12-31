@@ -19,24 +19,7 @@ impl FileManager {
 		Ok(())
 	}
 
-	pub(super) async fn status(bus: &DBusProxy<'_>) -> Result<&'static str> {
-		if let Ok(owner) = bus.get_name_owner(Dbus::FileManager.into_str().try_into()?).await {
-			let ours = bus.get_name_owner("org.yazi.FileManager1".try_into()?).await;
-			return Ok(if ours.is_ok_and(|ours| ours == owner) { "enabled" } else { "another provider" });
-		}
-
-		Ok(if Dbus::FileManager.path().exists() { "inactive" } else { "disabled" })
-	}
-
-	fn local_path(uri: &str) -> fdo::Result<PathBuf> {
-		Url::parse(uri)
-			.ok()
-			.filter(|u| u.scheme() == "file")
-			.and_then(|u| u.to_file_path().ok())
-			.ok_or_else(|| fdo::Error::InvalidArgs(format!("Expected a local file URI: {uri}")))
-	}
-
-	async fn show(&self, uris: Vec<&str>, mode: ViewerMode) -> fdo::Result<()> {
+	async fn show(uris: Vec<&str>, mode: ViewerMode) -> fdo::Result<()> {
 		let paths = uris.into_iter().take(9).map(Self::local_path).collect::<fdo::Result<Vec<_>>>()?;
 		let Some(paths) = paths.non_empty() else { return Ok(()) };
 
@@ -48,19 +31,46 @@ impl FileManager {
 
 		Ok(())
 	}
+
+	pub(super) async fn status(bus: &DBusProxy<'_>, hint: bool) -> Result<String> {
+		let Ok(owner) = bus.get_name_owner(Dbus::FileManager.into_str().try_into()?).await else {
+			return Ok(if Dbus::FileManager.path().exists() { "inactive" } else { "disabled" }.into());
+		};
+
+		let ours = bus.get_name_owner("org.yazi.FileManager1".try_into()?).await;
+		if ours.is_ok_and(|ours| ours == owner) {
+			return Ok("Yazi".into());
+		}
+
+		let mut provider = match Dbus::executable(bus, &owner).await {
+			Ok(ref path) if let Some(name) = path.file_name() => name.to_string_lossy().into_owned(),
+			_ => "another provider".into(),
+		};
+		provider.push_str(if hint { " (quit for Yazi to take over)" } else { "" });
+
+		Ok(provider)
+	}
+
+	fn local_path(uri: &str) -> fdo::Result<PathBuf> {
+		Url::parse(uri)
+			.ok()
+			.filter(|u| u.scheme() == "file")
+			.and_then(|u| u.to_file_path().ok())
+			.ok_or_else(|| fdo::Error::InvalidArgs(format!("Expected a local file URI: {uri}")))
+	}
 }
 
 #[zbus::interface(name = "org.freedesktop.FileManager1")]
 impl FileManager {
 	async fn show_folders(&self, uris: Vec<&str>, _startup_id: &str) -> fdo::Result<()> {
-		self.show(uris, ViewerMode::Enter).await
+		Self::show(uris, ViewerMode::Enter).await
 	}
 
 	async fn show_items(&self, uris: Vec<&str>, _startup_id: &str) -> fdo::Result<()> {
-		self.show(uris, ViewerMode::Reveal).await
+		Self::show(uris, ViewerMode::Reveal).await
 	}
 
 	async fn show_item_properties(&self, uris: Vec<&str>, _startup_id: &str) -> fdo::Result<()> {
-		self.show(uris, ViewerMode::Spot).await
+		Self::show(uris, ViewerMode::Spot).await
 	}
 }
